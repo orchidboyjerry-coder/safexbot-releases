@@ -3,7 +3,7 @@ name: SafeXBot v0.7.7 approved release
 on:
   push:
     branches: [release-automation-v0.7.7]
-    paths: [release/latest.json]
+    paths: [release/latest.json, '.github/workflows/safexbot-v077-release.yml']
 
 permissions:
   contents: read
@@ -71,30 +71,55 @@ jobs:
           test "$GITHUB_REPOSITORY" = "$repo"
           test "$(gh api "repos/$repo/releases/latest" --jq .tag_name)" = 'v0.7.6'
           test -z "$(git ls-remote --tags origin "refs/tags/$tag")"
-          gh api --paginate "repos/$repo/releases?per_page=100" --jq '.[] | select(.tag_name=="v0.7.7") | .id' > "$RUNNER_TEMP/existing.txt"
-          test ! -s "$RUNNER_TEMP/existing.txt"
-          notes=$'SafeXBot v0.7.7 正式版\n\n修复更新提示和网页自动刷新；资料不齐不再误通过，客户库支持翻页和备注，业务员名单与群管理更清楚，支持双表一起导入和定时任务修改。\n\n607/607 隔离测试通过，Windows x64 Release 0 警告；模拟旧库记录及设置保留。实际生产电脑升级结果以实机为准。'
-          gh release create "$tag" dist/SafeXBot.exe dist/latest.json dist/SHA256SUMS.txt --repo "$repo" --target ee0ef64599122a048c42a6e489a45be2b35abb26 --title 'SafeXBot v0.7.7' --notes "$notes" --draft --latest=false
-          gh release view "$tag" --repo "$repo" --json isDraft,isPrerelease,tagName,assets > "$RUNNER_TEMP/safexbot-draft-view.json"
-          gh api --paginate "repos/$repo/releases?per_page=100" --jq '.[] | select(.tag_name=="v0.7.7")' > "$RUNNER_TEMP/safexbot-draft.json"
-          python3 - <<'PY'
+          draft_id=492798093
+          gh api "repos/$repo/releases/$draft_id" > "$RUNNER_TEMP/safexbot-existing-draft.json"
+          gh api "repos/$repo/branches/main" --jq .commit.sha > "$RUNNER_TEMP/main-sha.txt"
+          python3 - <<'PY2'
+          import json,os,pathlib
+          p=pathlib.Path(os.environ['RUNNER_TEMP'])
+          r=json.loads((p/'safexbot-existing-draft.json').read_bytes())
+          assert r['id']==492798093 and r['tag_name']=='v0.7.7' and r['draft'] is True and r['prerelease'] is False
+          assert r['author']['login']=='orchidboyjerry-coder' and r['name']=='SafeXBot v0.7.7' and r['target_commitish']=='main'
+          assert r['assets']==[] and '56af7302b7da344abe493d2f6822f3207a23277669ae1f501c8f4b056b7b27b7' in r['body']
+          assert r['upload_url']=='https://uploads.github.com/repos/orchidboyjerry-coder/safexbot-releases/releases/492798093/assets{?name,label}'
+          assert (p/'main-sha.txt').read_text().strip()=='ee0ef64599122a048c42a6e489a45be2b35abb26'
+          print('Existing approved, empty, unpublished v0.7.7 draft verified.')
+          PY2
+          upload_base='https://uploads.github.com/repos/orchidboyjerry-coder/safexbot-releases/releases/492798093/assets'
+          for asset in SafeXBot.exe latest.json SHA256SUMS.txt; do
+              case "$asset" in
+                  SafeXBot.exe) mime=application/octet-stream ;;
+                  latest.json) mime=application/json ;;
+                  SHA256SUMS.txt) mime=text/plain ;;
+              esac
+              curl --fail-with-body -sS --max-time 120 -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28" -H "Content-Type: $mime" --data-binary "@dist/$asset" "$upload_base?name=$asset" > "$RUNNER_TEMP/upload-$asset.json"
+              echo "Uploaded to existing draft: $asset"
+          done
+          gh api "repos/$repo/releases/$draft_id" > "$RUNNER_TEMP/safexbot-draft.json"
+          python3 - <<'PY2'
           import hashlib,json,os,pathlib
           d=pathlib.Path('dist'); p=pathlib.Path(os.environ['RUNNER_TEMP'])
-          v=json.loads((p/'safexbot-draft-view.json').read_bytes())
           r=json.loads((p/'safexbot-draft.json').read_bytes())
-          assert v['tagName']=='v0.7.7' and v['isDraft'] and not v['isPrerelease']
-          assert r['draft'] is True and not r['prerelease'] and r['tag_name']=='v0.7.7'
+          assert r['id']==492798093 and r['draft'] is True and not r['prerelease'] and r['tag_name']=='v0.7.7'
           assert len(r['assets'])==3 and {x['name'] for x in r['assets']}=={'SafeXBot.exe','latest.json','SHA256SUMS.txt'}
           for a in r['assets']:
               b=(d/a['name']).read_bytes()
               assert a['state']=='uploaded' and a['size']==len(b) and a.get('digest')=='sha256:'+hashlib.sha256(b).hexdigest()
+              uploaded=json.loads((p/('upload-'+a['name']+'.json')).read_bytes())
+              assert uploaded['id']==a['id'] and uploaded['digest']==a['digest']
           print('All three draft assets match exact local sizes and SHA-256.')
-          PY
+          PY2
           mkdir "$RUNNER_TEMP/draft-downloads"
-          gh release download "$tag" --repo "$repo" --pattern '*' --dir "$RUNNER_TEMP/draft-downloads"
-          for asset in SafeXBot.exe latest.json SHA256SUMS.txt; do cmp "dist/$asset" "$RUNNER_TEMP/draft-downloads/$asset"; done
+          for asset in SafeXBot.exe latest.json SHA256SUMS.txt; do
+              aid=$(python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); print(next(a["id"] for a in r["assets"] if a["name"]==sys.argv[2]))' "$RUNNER_TEMP/safexbot-draft.json" "$asset")
+              curl -fLsS --max-time 90 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" -H "X-GitHub-Api-Version: 2022-11-28" "https://api.github.com/repos/$repo/releases/assets/$aid" -o "$RUNNER_TEMP/draft-downloads/$asset"
+              cmp "dist/$asset" "$RUNNER_TEMP/draft-downloads/$asset"
+              echo "Draft readback matches: $asset"
+          done
           test "$(gh api "repos/$repo/releases/latest" --jq .tag_name)" = 'v0.7.6'
-          gh release edit "$tag" --repo "$repo" --draft=false --latest
+          test "$(gh api "repos/$repo/branches/main" --jq .commit.sha)" = 'ee0ef64599122a048c42a6e489a45be2b35abb26'
+          test -z "$(git ls-remote --tags origin "refs/tags/$tag")"
+          gh api --method PATCH "repos/$repo/releases/$draft_id" -F draft=false -F prerelease=false -f make_latest=true -f target_commitish=ee0ef64599122a048c42a6e489a45be2b35abb26 --jq .tag_name
           test "$(gh api "repos/$repo/releases/latest" --jq .tag_name)" = "$tag"
       - name: Verify public automatic-update endpoint and exact downloaded bytes
         shell: bash
