@@ -52,12 +52,42 @@ def native_probe(e):
     e=dict(e,SAFEXBOT_PROBE_EXE=str(exe))
     r=subprocess.run([str(ps),'-NoProfile','-NonInteractive','-Command',probe],env=e,capture_output=True,timeout=30,encoding='utf-8',errors='replace')
     return r.returncode,r.stdout,r.stderr
-print('INHERITED_POWERSHELL_PROBE',native_probe(env),flush=True)
+inherited_env=env.copy()
+inherited_result=native_probe(inherited_env)
+print('INHERITED_POWERSHELL_PROBE',inherited_result,flush=True)
 for k in list(env):
     if k.casefold()=='psmodulepath':del env[k]
 rc,stdout,stderr=native_probe(env)
 print('NATIVE_POWERSHELL_PROBE',rc,stdout,stderr,flush=True)
 assert rc==0 and ('SHA256='+old_digest) in stdout and 'HTTP_CMDLET=Invoke-RestMethod' in stdout, 'Native Windows PowerShell system commands unavailable; do not attempt replacement'
+# Verify the exact embedded installer in the final candidate, rather than a
+# locally rewritten script. This is a targeted regression for the two observed
+# environment errors and does not install any artificial release binary.
+head=b'\xef\xbb\xbfparam(\n    [int]$OldPid,'
+tail=b'Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue\n'
+assert candidate.count(head)==1 and candidate.count(tail)==1
+script_bytes=candidate[candidate.index(head):candidate.index(tail)+len(tail)]
+assert b'Get-Command Get-FileHash -ErrorAction Stop' in script_bytes
+assert b'Get-Command Invoke-RestMethod -ErrorAction Stop' in script_bytes
+guard_dir=base/'guard-probe';guard_dir.mkdir();guard_script=guard_dir/'installer.ps1';guard_script.write_bytes(script_bytes)
+assert script_bytes.index(b'Get-Command Get-FileHash -ErrorAction Stop')<script_bytes.index(b'[System.IO.File]::WriteAllText($env:SAFEXBOT_PS_READY')
+astcmd=r"""$t=$null;$e=$null;[void][System.Management.Automation.Language.Parser]::ParseFile($env:SAFEXBOT_PROBE_SCRIPT,[ref]$t,[ref]$e); Write-Output ('ERRORS='+$e.Count);if($e.Count){$e;exit 1}"""
+a=subprocess.run([str(ps),'-NoProfile','-NonInteractive','-Command',astcmd],env=dict(env,SAFEXBOT_PROBE_SCRIPT=str(guard_script)),capture_output=True,timeout=25)
+assert a.returncode==0 and b'ERRORS=0' in a.stdout, a.stdout+a.stderr
+print('EMBEDDED_WINDOWS_INSTALLER_AST_PASS',flush=True)
+if inherited_result[0]!=0:
+    # The current test Python PID stays alive, so no copy could proceed even if
+    # the installer failed to enforce its pre-handoff guard. All paths synthetic.
+    guard_target=guard_dir/'SafeXBot.exe';guard_target.write_bytes(old)
+    guard_new=guard_dir/'new.exe';guard_new.write_bytes(candidate)
+    ready=guard_dir/'ready.txt'
+    args=[str(ps),'-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',str(guard_script),'-OldPid',str(os.getpid()),'-NewExe',str(guard_new),'-TargetExe',str(guard_target),'-ExpectedVersion','0.7.11','-ExpectedSha256',manifest['sha256'],'-ExpectedSize',str(manifest['size'])]
+    a=subprocess.run(args,env=dict(inherited_env,SAFEXBOT_PS_READY=str(ready)),capture_output=True,timeout=12)
+    assert a.returncode==7 and not ready.exists() and sha(guard_target.read_bytes())==old_digest, (a.returncode,a.stdout,a.stderr)
+    notes=list((guard_dir/'rollback').glob('update-*.log'))
+    assert len(notes)==1 and 'native command unavailable' in notes[0].read_text(encoding='utf-8-sig',errors='replace')
+    print('EMBEDDED_WINDOWS_GUARD_PASS: incompatible native command environment rejected before readiness, old executable untouched.',flush=True)
+else:print('INHERITED_ENV_ALREADY_NATIVE: unavailable-command case not reproduced on this runner.',flush=True)
 procs=[]; actual_pid=None
 
 def http(path):

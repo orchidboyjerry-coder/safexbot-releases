@@ -38,8 +38,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
   publish:
     needs: windows_preflight
-    # Hold publication during environment isolation; R1 source rebuild is in progress.
-    if: false
+    if: github.repository == 'orchidboyjerry-coder/safexbot-releases' && github.ref == 'refs/heads/release-automation-v0.7.11'
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     permissions:
@@ -59,12 +58,12 @@ jobs:
           p=pathlib.Path('release')
           assert {x.name for x in p.iterdir()} == {'approved-windows-x64.zip','latest.json','SHA256SUMS.txt'}
           z=p/'approved-windows-x64.zip'
-          assert z.stat().st_size == 4387222
-          assert hashlib.sha256(z.read_bytes()).hexdigest() == '76a54f33786d55b6261a58f084b75f80cf2554b58b16bbfa3a9a3d4dc8a82b8f'
+          assert z.stat().st_size == 4388392
+          assert hashlib.sha256(z.read_bytes()).hexdigest() == '03a588386e45b1140a0133049928053fa64fc31d57ccb5d238839f8d3e4d5c67'
           with zipfile.ZipFile(z) as archive:
               assert archive.namelist() == ['SafeXBot.exe']
               b=archive.read('SafeXBot.exe')
-          approved='b3f83a373b8ca2b6aca9d0a724f3c759c08eeb55d260e3ecedac6c074acf30e7'
+          approved='7ad12cb7fdd988a1425c73de0c42d97aee221465bcb68e6367ccbe4b04d373cf'
           assert len(b)==8987648 and hashlib.sha256(b).hexdigest()==approved
           pe=struct.unpack_from('<I',b,0x3c)[0]
           assert b[:2]==b'MZ' and b[pe:pe+4]==b'PE\0\0' and struct.unpack_from('<H',b,pe+4)[0]==0x8664 and struct.unpack_from('<H',b,pe+24)[0]==0x20b
@@ -114,7 +113,7 @@ jobs:
           r=json.loads((p/'safexbot-existing-draft.json').read_bytes())
           assert r['id']==int(os.environ['draft_id']) and r['tag_name']=='v0.7.11' and r['draft'] is True and r['prerelease'] is False
           assert r['name']=='SafeXBot v0.7.11' and r['target_commitish']=='ee0ef64599122a048c42a6e489a45be2b35abb26'
-          assert r['assets']==[] and 'b3f83a373b8ca2b6aca9d0a724f3c759c08eeb55d260e3ecedac6c074acf30e7' in r['body']
+          assert r['assets']==[] and '7ad12cb7fdd988a1425c73de0c42d97aee221465bcb68e6367ccbe4b04d373cf' in r['body']
           assert r['upload_url']=='https://uploads.github.com/repos/orchidboyjerry-coder/safexbot-releases/releases/'+os.environ['draft_id']+'/assets{?name,label}'
           assert (p/'main-sha.txt').read_text().strip()=='ee0ef64599122a048c42a6e489a45be2b35abb26'
           print('New approved, empty, unpublished v0.7.11 draft verified.')
@@ -180,7 +179,3 @@ jobs:
           sha256sum "$out/latest.json" "$out/SHA256SUMS.txt"
           cat "$out/latest.json"
           echo 'PUBLIC_UPDATE_ENDPOINT_PASS'
-
-# Retain isolated installer diagnostics on failed preflight; publication gate remains identical.
-
-# Ensure Python seeding closes its database handle before real WinPS backup.
