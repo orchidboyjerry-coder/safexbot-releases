@@ -1,0 +1,8 @@
+{
+  "version": "0.7.11",
+  "url": "https://github.com/orchidboyjerry-coder/safexbot-releases/releases/download/v0.7.11/SafeXBot.exe",
+  "sha256": "b3f83a373b8ca2b6aca9d0a724f3c759c08eeb55d260e3ecedac6c074acf30e7",
+  "size": 8987648,
+  "published_at": "2026-12-22T17:46:42Z",
+  "notes": "查询和签到分开，核实进度、留言和顾问待办提示更清楚。发现有效新版立即自动更新，保留原有资料和设置。"
+}
