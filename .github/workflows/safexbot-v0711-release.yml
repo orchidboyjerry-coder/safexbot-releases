@@ -182,3 +182,5 @@ jobs:
           echo 'PUBLIC_UPDATE_ENDPOINT_PASS'
 
 # Retain isolated installer diagnostics on failed preflight; publication gate remains identical.
+
+# Ensure Python seeding closes its database handle before real WinPS backup.

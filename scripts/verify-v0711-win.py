@@ -1,5 +1,5 @@
 """One isolated Win x64 installation smoke; no Bot token or real customer data."""
-import hashlib, http.server, json, os, pathlib, socket, sqlite3, subprocess, tempfile, threading, time, urllib.parse, urllib.request, zipfile
+import contextlib, hashlib, http.server, json, os, pathlib, socket, sqlite3, subprocess, tempfile, threading, time, urllib.parse, urllib.request, zipfile
 
 stage=pathlib.Path(__file__).resolve().parents[1]
 release=stage/'release'
@@ -100,7 +100,7 @@ def port_closed():
         return s.connect_ex(('127.0.0.1',port))!=0
 
 def read_rows():
-    with sqlite3.connect(db,timeout=15) as c:
+    with contextlib.closing(sqlite3.connect(db,timeout=15)) as c:
         assert c.execute('PRAGMA integrity_check').fetchall()==[('ok',)]
         assert c.execute('PRAGMA foreign_key_check').fetchall()==[]
         assert c.execute("SELECT value FROM settings WHERE key='bot_token'").fetchone()[0]=='', 'No live token is permitted'
@@ -119,6 +119,9 @@ try:
         c.execute("INSERT INTO registered_members(member_account,agent_code,real_name,deposit_total,is_deposited,updated_at) VALUES('QA0711','QAAG','SYNTHETIC',500,1,'2026-01-06 00:00:00')")
         c.execute("INSERT INTO deposit_orders(order_no,member_account,agent_code,deposit_type,pay_method,pay_type,amount,status,completed_at,completed_date_utc8,is_valid_channel) VALUES('QA0711ORD','QA0711','QAAG','在线充值','USDT','USDT',500,'支付成功','2026-01-06 00:00:00','2026-01-06',1)")
         c.execute("INSERT INTO checkins(checkin_date,member_account,user_id,group_id,agent_code,raw_trigger,verify_status,streak_days,reward_amount,tg_pushed,created_at) VALUES('2026-01-06','QA0711',90000001,-90000002,'QAAG','签到','pass',1,6,1,'2026-01-06 00:00:00')")
+    # sqlite3.Connection.__exit__ commits but does not close the file handle.
+    # Close the seeding connection explicitly on Windows before the real installer.
+    c.close()
     baseline=read_rows()
     assert baseline[0]=={'min_deposit_amount':'321','welcome_text':'isolated migration sample'}
     state['bad']=True; before=state['download']; p=start()
