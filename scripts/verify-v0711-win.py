@@ -41,6 +41,23 @@ web=f'http://127.0.0.1:{port}'
 local=urllib.request.build_opener(urllib.request.ProxyHandler({}))
 env=dict(os.environ,SAFEXBOT_DATA_DIR=str(data),SAFEXBOT_PORT=str(port),SAFEXBOT_UPDATE_MANIFEST_URL=f'http://127.0.0.1:{server.server_port}/latest.json',PYTHONUTF8='1',NO_PROXY='127.0.0.1,localhost')
 for k in ['SAFEXBOT_UPDATE_ACCEPT','SAFEXBOT_PS_READY','SAFEXBOT_DISABLE_AUTO_UPDATE']:env.pop(k,None)
+# These runners start from pwsh 7. Check the actual native Windows PowerShell
+# commands against the old, already verified executable before starting the app.
+# Launch the old desktop binary with normal Windows PowerShell module discovery;
+# no module stub, altered installer, file replacement, or validation bypass.
+ps=pathlib.Path(os.environ['SYSTEMROOT'])/'System32'/'WindowsPowerShell'/'v1.0'/'powershell.exe'
+assert ps.exists()
+probe=r"""$ErrorActionPreference='Stop'; $h=(Get-FileHash -LiteralPath $env:SAFEXBOT_PROBE_EXE -Algorithm SHA256).Hash.ToLowerInvariant(); $c=Get-Command Invoke-RestMethod -ErrorAction Stop; Write-Output ('PS_VERSION='+$PSVersionTable.PSVersion.ToString()); Write-Output ('SHA256='+$h); Write-Output ('HTTP_CMDLET='+$c.Name)"""
+def native_probe(e):
+    e=dict(e,SAFEXBOT_PROBE_EXE=str(exe))
+    r=subprocess.run([str(ps),'-NoProfile','-NonInteractive','-Command',probe],env=e,capture_output=True,timeout=30,encoding='utf-8',errors='replace')
+    return r.returncode,r.stdout,r.stderr
+print('INHERITED_POWERSHELL_PROBE',native_probe(env),flush=True)
+for k in list(env):
+    if k.casefold()=='psmodulepath':del env[k]
+rc,stdout,stderr=native_probe(env)
+print('NATIVE_POWERSHELL_PROBE',rc,stdout,stderr,flush=True)
+assert rc==0 and ('SHA256='+old_digest) in stdout and 'HTTP_CMDLET=Invoke-RestMethod' in stdout, 'Native Windows PowerShell system commands unavailable; do not attempt replacement'
 procs=[]; actual_pid=None
 
 def http(path):

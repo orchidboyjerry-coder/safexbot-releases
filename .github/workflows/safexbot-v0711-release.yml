@@ -38,7 +38,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
   publish:
     needs: windows_preflight
-    if: github.repository == 'orchidboyjerry-coder/safexbot-releases' && github.ref == 'refs/heads/release-automation-v0.7.11'
+    # Hold publication during environment isolation; R1 source rebuild is in progress.
+    if: false
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     permissions:
