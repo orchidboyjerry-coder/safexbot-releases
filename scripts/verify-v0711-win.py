@@ -140,6 +140,23 @@ try:
     until('new updater immediate check on restart',lambda:state['manifest']>precheck,20)
     assert sha(exe.read_bytes())==manifest['sha256'] and read_rows()==baseline
     print('WINDOWS_RELOAD_PASS',json.dumps(h2),f'first_manifest_check_within={time.monotonic()-start_time:.1f}s',flush=True)
+except BaseException:
+    # Retain precise failure evidence from the disposable instance; never print its admin claim code.
+    print('WINDOWS_DIAGNOSTIC state',state,flush=True)
+    try: print('WINDOWS_DIAGNOSTIC health',health(),flush=True)
+    except Exception as e: print('WINDOWS_DIAGNOSTIC health unavailable',type(e).__name__,flush=True)
+    try: print('WINDOWS_DIAGNOSTIC target SHA256',sha(exe.read_bytes()),'size',exe.stat().st_size,flush=True)
+    except Exception as e: print('WINDOWS_DIAGNOSTIC target unavailable',type(e).__name__,flush=True)
+    for f in sorted((base/'rollback').glob('update-*.log')):
+        print('WINDOWS_DIAGNOSTIC installer',f.name,flush=True)
+        print(f.read_text(encoding='utf-8-sig',errors='replace'),flush=True)
+    for f in sorted((data/'logs').glob('safexbot.log*')):
+        print('WINDOWS_DIAGNOSTIC runtime',f.name,flush=True)
+        t=f.read_text(encoding='utf-8',errors='replace').splitlines()
+        print('\n'.join(x for x in t[-100:] if '认主码' not in x and '/claim_admin' not in x),flush=True)
+    try:print('WINDOWS_DIAGNOSTIC synthetic rows/settings integrity',read_rows()==baseline,flush=True)
+    except Exception as e:print('WINDOWS_DIAGNOSTIC database unavailable',type(e).__name__,flush=True)
+    raise
 finally:
     # Only terminate known isolated test executable PIDs on the disposable runner.
     if actual_pid:subprocess.run(['taskkill','/PID',str(actual_pid),'/F'],capture_output=True)

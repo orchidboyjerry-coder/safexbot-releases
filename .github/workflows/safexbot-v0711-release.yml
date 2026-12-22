@@ -179,3 +179,5 @@ jobs:
           sha256sum "$out/latest.json" "$out/SHA256SUMS.txt"
           cat "$out/latest.json"
           echo 'PUBLIC_UPDATE_ENDPOINT_PASS'
+
+# Retain isolated installer diagnostics on failed preflight; publication gate remains identical.
