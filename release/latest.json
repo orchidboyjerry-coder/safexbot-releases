@@ -1,0 +1,8 @@
+{
+  "version": "0.7.8",
+  "url": "https://github.com/orchidboyjerry-coder/safexbot-releases/releases/download/v0.7.8/SafeXBot.exe",
+  "sha256": "1ce0dd470e794e71f89f10966a51afb608ce2ce8e9b8ea5c83b907a2314f9667",
+  "size": 8920576,
+  "published_at": "2026-12-22T14:01:23Z",
+  "notes": "签到资料晚到会自动复核，补发图片和语音不再漏接。取消群发后旧确认失效，网页分区保存，待办人数和提醒更清楚。"
+}

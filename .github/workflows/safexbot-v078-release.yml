@@ -1,0 +1,157 @@
+name: SafeXBot v0.7.8 approved release
+
+on:
+  push:
+    branches: [release-automation-v0.7.8]
+    paths: [release/latest.json, '.github/workflows/safexbot-v078-release.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: safexbot-v078-production-release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'orchidboyjerry-coder/safexbot-releases' && github.ref == 'refs/heads/release-automation-v0.7.8'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: write
+    steps:
+      - name: Validate exact authorized release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init -q "$RUNNER_TEMP/safexbot-stage"
+          git -C "$RUNNER_TEMP/safexbot-stage" remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git -C "$RUNNER_TEMP/safexbot-stage" fetch -q --depth=1 origin "$GITHUB_SHA"
+          git -C "$RUNNER_TEMP/safexbot-stage" checkout -q --detach FETCH_HEAD
+          cd "$RUNNER_TEMP/safexbot-stage"
+          python3 - <<'PY'
+          import datetime, hashlib, json, pathlib, struct, zipfile
+          p=pathlib.Path('release')
+          assert {x.name for x in p.iterdir()} == {'approved-windows-x64.zip','latest.json','SHA256SUMS.txt'}
+          z=p/'approved-windows-x64.zip'
+          assert z.stat().st_size == 4343518
+          assert hashlib.sha256(z.read_bytes()).hexdigest() == 'a62f94a984357fbc3a67d543b0d337249d13a6d5a7545a2bf1d2b98cd01a8b0e'
+          with zipfile.ZipFile(z) as archive:
+              assert archive.namelist() == ['SafeXBot.exe']
+              b=archive.read('SafeXBot.exe')
+          approved='1ce0dd470e794e71f89f10966a51afb608ce2ce8e9b8ea5c83b907a2314f9667'
+          assert len(b)==8920576 and hashlib.sha256(b).hexdigest()==approved
+          pe=struct.unpack_from('<I',b,0x3c)[0]
+          assert b[:2]==b'MZ' and b[pe:pe+4]==b'PE\0\0' and struct.unpack_from('<H',b,pe+4)[0]==0x8664 and struct.unpack_from('<H',b,pe+24)[0]==0x20b
+          m=json.loads((p/'latest.json').read_bytes())
+          assert set(m)=={'version','url','sha256','size','published_at','notes'}
+          assert m['version']=='0.7.8' and m['url']=='https://github.com/orchidboyjerry-coder/safexbot-releases/releases/download/v0.7.8/SafeXBot.exe'
+          assert m['sha256']==approved and type(m['size']) is int and m['size']==len(b)
+          assert datetime.datetime.strptime(m['published_at'],'%Y-%m-%dT%H:%M:%SZ')
+          assert m['notes']=='签到资料晚到会自动复核，补发图片和语音不再漏接。取消群发后旧确认失效，网页分区保存，待办人数和提醒更清楚。'
+          sums=(approved+'  SafeXBot.exe\n').encode('ascii')
+          assert (p/'SHA256SUMS.txt').read_bytes()==sums
+          d=pathlib.Path('dist');d.mkdir()
+          (d/'SafeXBot.exe').write_bytes(b)
+          (d/'SHA256SUMS.txt').write_bytes(sums)
+          m['published_at']=datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+          (d/'latest.json').write_text(json.dumps(m,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
+          print('Approved PE x64 binary and three release assets validated.')
+          for f in sorted(d.iterdir()): print(f.name,f.stat().st_size,hashlib.sha256(f.read_bytes()).hexdigest())
+          PY
+      - name: Stage and independently verify draft before publishing
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/safexbot-stage"
+          repo='orchidboyjerry-coder/safexbot-releases'
+          tag='v0.7.8'
+          test "$GITHUB_REPOSITORY" = "$repo"
+          test "$(gh api "repos/$repo/releases/latest" --jq .tag_name)" = 'v0.7.7'
+          matched=$(git ls-remote --tags origin "refs/tags/$tag")
+          test -z "$matched"
+          main_sha=$(gh api "repos/$repo/branches/main" --jq .commit.sha)
+          test "$main_sha" = "ee0ef64599122a048c42a6e489a45be2b35abb26"
+          existing=$(gh api --paginate "repos/$repo/releases" --jq '.[] | select(.tag_name=="v0.7.8") | .id')
+          test -z "$existing"
+          notes=$(python3 -c 'import json; m=json.load(open("dist/latest.json"));print(m["notes"]+"  Windows x64 · SHA-256 "+m["sha256"])')
+          draft_id=$(gh api --method POST "repos/$repo/releases" -f tag_name="$tag" -f name="SafeXBot v0.7.8" -f target_commitish="$main_sha" -f body="$notes" -F draft=true -F prerelease=false --jq .id)
+          [[ "$draft_id" =~ ^[0-9]+$ ]]
+          export draft_id
+          echo "Created draft $draft_id"
+          gh api "repos/$repo/releases/$draft_id" > "$RUNNER_TEMP/safexbot-existing-draft.json"
+          gh api "repos/$repo/branches/main" --jq .commit.sha > "$RUNNER_TEMP/main-sha.txt"
+          python3 - <<'PY2'
+          import json,os,pathlib
+          p=pathlib.Path(os.environ['RUNNER_TEMP'])
+          r=json.loads((p/'safexbot-existing-draft.json').read_bytes())
+          assert r['id']==int(os.environ['draft_id']) and r['tag_name']=='v0.7.8' and r['draft'] is True and r['prerelease'] is False
+          assert r['name']=='SafeXBot v0.7.8' and r['target_commitish']=='ee0ef64599122a048c42a6e489a45be2b35abb26'
+          assert r['assets']==[] and '1ce0dd470e794e71f89f10966a51afb608ce2ce8e9b8ea5c83b907a2314f9667' in r['body']
+          assert r['upload_url']=='https://uploads.github.com/repos/orchidboyjerry-coder/safexbot-releases/releases/'+os.environ['draft_id']+'/assets{?name,label}'
+          assert (p/'main-sha.txt').read_text().strip()=='ee0ef64599122a048c42a6e489a45be2b35abb26'
+          print('New approved, empty, unpublished v0.7.8 draft verified.')
+          PY2
+          upload_base="https://uploads.github.com/repos/$repo/releases/$draft_id/assets"
+          for asset in SafeXBot.exe latest.json SHA256SUMS.txt; do
+              case "$asset" in
+                  SafeXBot.exe) mime=application/octet-stream ;;
+                  latest.json) mime=application/json ;;
+                  SHA256SUMS.txt) mime=text/plain ;;
+              esac
+              curl --fail-with-body -sS --max-time 120 -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28" -H "Content-Type: $mime" --data-binary "@dist/$asset" "$upload_base?name=$asset" > "$RUNNER_TEMP/upload-$asset.json"
+              echo "Uploaded to draft: $asset"
+          done
+          gh api "repos/$repo/releases/$draft_id" > "$RUNNER_TEMP/safexbot-draft.json"
+          python3 - <<'PY2'
+          import hashlib,json,os,pathlib
+          d=pathlib.Path('dist'); p=pathlib.Path(os.environ['RUNNER_TEMP'])
+          r=json.loads((p/'safexbot-draft.json').read_bytes())
+          assert r['id']==int(os.environ['draft_id']) and r['draft'] is True and not r['prerelease'] and r['tag_name']=='v0.7.8'
+          assert len(r['assets'])==3 and {x['name'] for x in r['assets']}=={'SafeXBot.exe','latest.json','SHA256SUMS.txt'}
+          for a in r['assets']:
+              b=(d/a['name']).read_bytes()
+              assert a['state']=='uploaded' and a['size']==len(b) and a.get('digest')=='sha256:'+hashlib.sha256(b).hexdigest()
+              uploaded=json.loads((p/('upload-'+a['name']+'.json')).read_bytes())
+              assert uploaded['id']==a['id'] and uploaded['digest']==a['digest']
+          print('All three draft assets match exact local sizes and SHA-256.')
+          PY2
+          mkdir "$RUNNER_TEMP/draft-downloads"
+          for asset in SafeXBot.exe latest.json SHA256SUMS.txt; do
+              aid=$(python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); print(next(a["id"] for a in r["assets"] if a["name"]==sys.argv[2]))' "$RUNNER_TEMP/safexbot-draft.json" "$asset")
+              curl -fLsS --max-time 90 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" -H "X-GitHub-Api-Version: 2022-11-28" "https://api.github.com/repos/$repo/releases/assets/$aid" -o "$RUNNER_TEMP/draft-downloads/$asset"
+              cmp "dist/$asset" "$RUNNER_TEMP/draft-downloads/$asset"
+              echo "Draft readback matches: $asset"
+          done
+          test "$(gh api "repos/$repo/releases/latest" --jq .tag_name)" = 'v0.7.7'
+          test "$(gh api "repos/$repo/branches/main" --jq .commit.sha)" = 'ee0ef64599122a048c42a6e489a45be2b35abb26'
+          matched=$(git ls-remote --tags origin "refs/tags/$tag")
+          test -z "$matched"
+          gh api --method PATCH "repos/$repo/releases/$draft_id" -F draft=false -F prerelease=false -f make_latest=true -f target_commitish=ee0ef64599122a048c42a6e489a45be2b35abb26 --jq .tag_name
+          test "$(gh api "repos/$repo/releases/latest" --jq .tag_name)" = "$tag"
+      - name: Verify public automatic-update endpoint and exact downloaded bytes
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/safexbot-stage"
+          base='https://github.com/orchidboyjerry-coder/safexbot-releases/releases'
+          out="$RUNNER_TEMP/public-downloads"; mkdir "$out"
+          for attempt in 1 2 3 4 5; do
+              code=$(curl -fLsS --max-time 30 -w '%{http_code}' "$base/latest/download/latest.json" -o "$out/online-latest.json") || code=FAILED
+              if [ "$code" = 200 ] && cmp -s dist/latest.json "$out/online-latest.json"; then break; fi
+              if [ "$attempt" = 5 ]; then exit 1; fi
+              sleep 4
+          done
+          echo 'latest/download/latest.json: HTTP 200; exact manifest match'
+          for asset in SafeXBot.exe latest.json SHA256SUMS.txt; do
+              code=$(curl -fLsS --retry 2 --max-time 60 -w '%{http_code}' "$base/download/v0.7.8/$asset" -o "$out/$asset")
+              test "$code" = 200
+              cmp "dist/$asset" "$out/$asset"
+              echo "$asset: HTTP $code; exact bytes match"
+          done
+          (cd "$out" && sha256sum -c SHA256SUMS.txt)
+          sha256sum "$out/latest.json" "$out/SHA256SUMS.txt"
+          cat "$out/latest.json"
+          echo 'PUBLIC_UPDATE_ENDPOINT_PASS'
